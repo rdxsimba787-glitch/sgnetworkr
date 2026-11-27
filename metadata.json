@@ -1,0 +1,6 @@
+{
+  "name": "Drift Development",
+  "description": "Minecraft server landing page and store for Drift Development.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

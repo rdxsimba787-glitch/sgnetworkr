@@ -1,0 +1,89 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'APK file & App Name (e.g. MyApp)'
+        required: true
+        default: 'MyApp'
+      app_id:
+        description: 'Android Package ID (e.g. com.driftdevelopment.store)'
+        required: false
+        default: 'com.driftdevelopment.store'
+  push:
+    branches: [main, master]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Build Web Bundle for Android WebView
+        run: npm run build
+
+      - name: Configure App Name & Sync Capacitor Android
+        env:
+          INPUT_APP_NAME: ${{ github.event.inputs.app_name || 'DriftStore' }}
+          INPUT_APP_ID: ${{ github.event.inputs.app_id || 'com.driftdevelopment.store' }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const rawName = (process.env.INPUT_APP_NAME || "MyApp").replace(/[^a-zA-Z0-9 _.-]/g, "").trim() || "MyApp";
+            const fileSlug = rawName.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "MyApp";
+            const appId = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i.test(process.env.INPUT_APP_ID || "")
+              ? process.env.INPUT_APP_ID
+              : "com.driftdevelopment.store";
+            const cfg = fs.readFileSync("capacitor.config.ts", "utf8")
+              .replace(/appId:\s*\x27[^\x27]*\x27/, "appId: \x27" + appId + "\x27")
+              .replace(/appName:\s*\x27[^\x27]*\x27/, "appName: \x27" + rawName.replace(/\x27/g, "") + "\x27");
+            fs.writeFileSync("capacitor.config.ts", cfg);
+            fs.appendFileSync(process.env.GITHUB_ENV, "SAFE_APK_FILE=" + fileSlug + ".apk\nSAFE_APP_NAME=" + rawName + "\n");
+          '
+          npx cap sync android
+          node -e '
+            const fs = require("fs");
+            const stringsPath = "android/app/src/main/res/values/strings.xml";
+            if (fs.existsSync(stringsPath)) {
+              const name = (process.env.SAFE_APP_NAME || "MyApp").replace(/[<>&"]/g, "");
+              let xml = fs.readFileSync(stringsPath, "utf8");
+              xml = xml.replace(/<string name="app_name">.*?<\/string>/, `<string name="app_name">${name}</string>`);
+              xml = xml.replace(/<string name="title_activity_main">.*?<\/string>/, `<string name="title_activity_main">${name}</string>`);
+              fs.writeFileSync(stringsPath, xml);
+            }
+          '
+
+      - name: Compile Android APK (Gradle)
+        run: |
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK to requested App Name
+        run: |
+          mkdir -p apk-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/${SAFE_APK_FILE}"
+          ls -lh "apk-output/${SAFE_APK_FILE}"
+
+      - name: Upload Real Installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.SAFE_APK_FILE }}
+          path: apk-output/*.apk
+          retention-days: 30
